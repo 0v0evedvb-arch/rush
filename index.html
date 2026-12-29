@@ -44,12 +44,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
   position:absolute;inset:60px 6% 20px;
   display:flex;flex-direction:column;gap:12px;align-items:center;overflow:auto
 }
-.row{display:flex;gap:12px;width:100%;justify-content:center}
-.row>button{flex:1;max-width:320px;min-height:110px}
+.row{display:flex;gap:12px;width:100%;justify-content:center;flex-wrap:wrap}
+.row>button{flex:1;min-width:180px;max-width:300px;min-height:110px}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%;max-width:720px}
 .slot{
   background:var(--card);border:3px solid var(--ink);border-radius:12px;
-  min-height:90px;display:grid;place-content:center;text-align:center;
+  min-height:84px;display:grid;place-content:center;text-align:center;
   box-shadow:0 4px 0 var(--ink)
 }
 .pad{
@@ -97,6 +97,27 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .res-coin{text-align:right;font-size:16px;color:#d96600}
 .res-actions{display:flex;gap:10px;margin-top:4px}
 .res-actions>button{flex:1;padding:12px;font-size:20px}
+.chat-box{
+  width:100%;max-width:720px;background:var(--card);border:3px solid var(--ink);
+  border-radius:14px;padding:10px;box-shadow:0 4px 0 var(--ink);
+  display:flex;flex-direction:column;gap:6px
+}
+.chat-log{
+  max-height:110px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;
+  font-size:14px;text-align:left;padding:4px 6px;background:#eef5ff88;border-radius:8px;
+  user-select:text;-webkit-user-select:text
+}
+.chat-form{display:flex;gap:6px}
+.chat-form input{flex:1;padding:6px 10px;font-size:15px}
+.ta-board{
+  width:100%;max-width:520px;background:var(--card);border:3px solid var(--ink);
+  border-radius:14px;padding:12px;box-shadow:0 5px 0 var(--ink);
+  display:flex;flex-direction:column;gap:6px
+}
+.ta-row{
+  display:grid;grid-template-columns:44px 30px 1fr 86px;align-items:center;gap:6px;
+  padding:6px 10px;border:2px solid var(--ink);border-radius:10px;background:#eef5ff;color:#14263f;font-size:15px
+}
 small{font-size:14px}
 </style>
 </head>
@@ -107,7 +128,7 @@ small{font-size:14px}
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="config.js"></script>
 <script>
-// ---- Firebase 연결 (게임이 쓰는 room / db / user 를 대신함) ----
+// ---- Firebase 연결 (room / db / user / records / chat) ----
 (() => {
   const cfg = window.FIREBASE_CONFIG;
   if (!window.firebase || !cfg || !cfg.apiKey) return;
@@ -138,13 +159,17 @@ small{font-size:14px}
   };
   const db = {
     doc(path) {
-      const ref = rt.ref('users/' + path.split('/')[2]);
+      const parts = path.split('/');
+      const ref = parts[0] === 'records'
+        ? rt.ref('records/' + parts[1])
+        : rt.ref('users/' + parts[2]);
       return {
         get: () => ref.get().then(s => ({ exists: s.exists(), data: () => s.val() })),
         set: v => ref.set(v)
       };
     }
   };
+  window.fbRT = rt;
   window.claude = {
     async use(name) {
       const u = await ready;
@@ -152,7 +177,7 @@ small{font-size:14px}
       return name === 'room' ? room(u.uid) : name === 'db' ? db : { id: async () => u.uid };
     }
   };
-  // 구글 로그인: 다른 기기에서도 같은 저장값 사용
+  // 구글 로그인: 다른 기기에서도 같은 저장값 사용 (게임 키만 선택 삭제)
   addEventListener('DOMContentLoaded', async () => {
     const u = await ready;
     if (!u) return;
@@ -162,7 +187,10 @@ small{font-size:14px}
     b.onclick = async () => {
       try {
         if (u.isAnonymous) await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
-        else { await auth.signOut(); localStorage.clear(); }
+        else {
+          await auth.signOut();
+          ['n','k','o','c','u','m','ta'].forEach(k => localStorage.removeItem(k));
+        }
         location.reload();
       } catch (e) { alert('로그인 실패: ' + e.code); }
     };
@@ -173,17 +201,18 @@ small{font-size:14px}
 </script>
 
 <script>
-// ---- 기본 설정 및 차량 스펙 ----
+// ---- 기본 설정 및 차량 스펙 (밸런스 반영) ----
 const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
 const V = {
-  run:  { n:'뚜벅라이더', e:'🏃', max:920, turn:3.0, grip:4.6, drag:.32, mass:.6, r:14, slots:2, col:'#ffb020', d:'아주 작은 몸, 날카로운 코너링, 강한 감속. 뒤뚱거리고 잘 밀려남' },
-  car:  { n:'스포츠카',   e:'🏎️', max:980, turn:2.4, grip:2.2, drag:.16, mass:1.6, r:28, slots:2, col:'#ff5a36', d:'넓은 차체, 균형 잡힌 감속과 탄력. 안정적이고 몸싸움에 강함' },
-  bike: { n:'오토바이',   e:'🏍️', max:955, turn:2.7, grip:1.0, drag:.08, mass:1.0, r:19, slots:3, col:'#7b5cff', d:'몸을 눕히며 길게 미끄러지는 드리프트. 부스터 최대 3개' }
+  run:  { n:'뚜벅라이더', e:'🏃', max:920, turn:3.3, grip:4.6, drag:.32, mass:.6, r:14, slots:2, gMul:1.25, bMul:1.25, col:'#ffb020', d:'작은 몸, 날카로운 코너링(감도+0.3), 빠른 게이지 충전 & 긴 부스터 지속' },
+  car:  { n:'스포츠카',   e:'🏎️', max:980, turn:2.4, grip:2.2, drag:.16, mass:1.6, r:28, slots:2, gMul:1.0,  bMul:1.0,  col:'#ff5a36', d:'넓은 차체, 균형 잡힌 감속과 탄력. 안정적이고 몸싸움에 강함' },
+  bike: { n:'오토바이',   e:'🏍️', max:955, turn:2.7, grip:1.0, drag:.08, mass:1.0, r:19, slots:3, gMul:1.0,  bMul:0.78, col:'#7b5cff', d:'긴 드리프트, 부스터 최대 3개 (부스터 지속시간 짧음)' }
 };
 
-// 순위별 코인 보상 (1위~8위, 리타이어 30)
+// 순위별 코인 보상 & 1등 완주 후 종료 시간(5초)
+const FINISH_WAIT = 5;
 const COIN_TABLE = [500, 350, 250, 180, 130, 100, 80, 50];
 const rewardFor = (rank, finished) => finished ? (COIN_TABLE[rank - 1] ?? 50) : 30;
 const fmtTime = t => `${String(t / 60 | 0).padStart(2, '0')}:${(t % 60).toFixed(2).padStart(5, '0')}`;
@@ -207,6 +236,74 @@ const push = () => {
 };
 const save = () => { dirty = true; local(); push(); };
 
+// ---- 타임어택 기록 저장 (맵별 1·2·3등) ----
+let taRecords = {};
+try { taRecords = JSON.parse(localStorage.ta || '{}'); } catch (e) {}
+const saveTaLocal = () => { try { localStorage.ta = JSON.stringify(taRecords); } catch (e) {} };
+async function loadTa(mid) {
+  try {
+    if (window.fbRT) {
+      const snap = await window.fbRT.ref('records/' + mid).get();
+      if (snap.exists() && Array.isArray(snap.val())) {
+        taRecords[mid] = snap.val();
+        saveTaLocal();
+      }
+    }
+  } catch (e) {}
+  return taRecords[mid] || [];
+}
+async function recordTa(mid, t) {
+  const list = [...(await loadTa(mid))];
+  list.push({ n:nick, k:kart, t:+t.toFixed(3), at:Date.now() });
+  list.sort((a, b) => a.t - b.t);
+  const top3 = list.slice(0, 3);
+  taRecords[mid] = top3;
+  saveTaLocal();
+  try {
+    if (window.fbRT) await window.fbRT.ref('records/' + mid).set(top3);
+  } catch (e) {}
+  return top3;
+}
+
+// ---- 대기방 댓글(채팅) ----
+let chatRef = null, chatRoom = null, chatMsgs = [];
+function bindChat(roomId) {
+  if (chatRoom === roomId) return;
+  if (chatRef) { chatRef.off(); chatRef = null; }
+  chatRoom = roomId;
+  chatMsgs = [];
+  if (!roomId || !window.fbRT) return;
+  chatRef = window.fbRT.ref('chats/' + roomId).limitToLast(25);
+  chatRef.on('value', s => {
+    const arr = [];
+    s.forEach(c => arr.push(c.val()));
+    chatMsgs = arr;
+    updateChatDOM();
+  });
+}
+function updateChatDOM() {
+  const el = document.getElementById('chatLog');
+  if (!el) return;
+  el.innerHTML = chatMsgs.length
+    ? chatMsgs.map(m => `<div><b>${esc(m.n || '?')}</b>: ${esc(m.t || '')}</div>`).join('')
+    : '<small style="opacity:.6">대기방 댓글이 아직 없어요.</small>';
+  el.scrollTop = el.scrollHeight;
+}
+function sendChat() {
+  const inp = document.getElementById('chatInp');
+  if (!inp) return;
+  const text = inp.value.trim().slice(0, 60);
+  if (!text) return;
+  inp.value = '';
+  const m = { n:nick, t:text, at:Date.now() };
+  if (host && window.fbRT) {
+    window.fbRT.ref('chats/' + host).push(m).catch(() => {});
+  } else {
+    chatMsgs.push(m);
+    updateChatDOM();
+  }
+}
+
 (async () => {
   try {
     const db = window.claude && await claude.use('db');
@@ -215,8 +312,13 @@ const save = () => { dirty = true; local(); push(); };
     if (!db || !id) return;
     const d = db.doc('data/users/' + id + '/profile'), snap = await d.get();
     doc = d;
-    if (snap.exists && dirty) { coins = snap.data().coins || 0; Object.assign(up, snap.data().up); push(); }
-    else if (snap.exists) {
+    if (snap.exists && dirty) {
+      // 로컬 변경사항(dirty)을 덮어쓰지 않고 더 큰 값 기준으로 병합
+      const x = snap.data();
+      coins = Math.max(coins | 0, x.coins | 0);
+      for (const k of ['s','g','b']) up[k] = Math.max(up[k] | 0, (x.up && x.up[k]) | 0);
+      push();
+    } else if (snap.exists) {
       const x = snap.data();
       nick = x.nick || nick;
       kart = V[x.kart] ? x.kart : kart;
@@ -243,7 +345,7 @@ const NM = { L:'왼쪽', R:'오른쪽', D:'드리프트', B:'부스터', I:'순�
 let waitKey = null;
 
 // ---- 화면 전환 및 버튼 배치 편집 ----
-function show(s) { scr = s; if (s !== 'race') race = null; render(); }
+function show(s) { scr = s; if (s !== 'race') race = null; if (s !== 'wait') bindChat(null); render(); }
 let acts = [];
 function btn(t, f, cls = '', st = '') {
   const i = acts.push(f) - 1;
@@ -290,7 +392,7 @@ function edit() {
 function render() {
   if (scr === 'race' || scr === 'edit') return;
   acts = []; let h = ''; const k = V[kart];
-  const back = s => btn('← 뒤로', () => { if (scr === 'wait') { host = null; send({ r:null, st:null, go:null, fin:null }); } show(s); }, 'a', 'left:10px;top:10px');
+  const back = s => btn('← 뒤로', () => { if (scr === 'wait') { host = null; bindChat(null); send({ r:null, st:null, go:null, fin:null }); } show(s); }, 'a', 'left:10px;top:10px');
 
   if (scr === 'lobby') {
     h = `<div class="a" style="left:10px;top:10px"><small>닉네임</small><br><input id="nick" maxlength="8" size="9" value="${esc(nick)}"></div>
@@ -313,7 +415,7 @@ function render() {
         톡톡이: 드리프트 중 버튼 다시 톡<br>
         순간 부스터: 드리프트 직후 <b>순간</b> 버튼 (I / ShiftRight)<br>
         출발 부스터: 출발 직전 부스터 버튼<br>
-        드래프트: 앞차 뒤를 1.5초 따라가기
+        견인/드래프트: 앞차 뒤를 따라가면 적당한 속도 보너스
       </small>
       ${tog('방향 조작: ' + (opt.mode === 'btn' ? '좌우 버튼' : '좌우 밀기'), () => opt.mode = opt.mode === 'btn' ? 'slide' : 'btn')}
       ${tog('조향 감도: ' + ({ 0.7:'낮음', 1:'보통', 1.3:'높음' })[opt.sens], () => opt.sens = opt.sens === .7 ? 1 : opt.sens === 1 ? 1.3 : .7)}
@@ -332,7 +434,32 @@ function render() {
   }
 
   if (scr === 'mode') {
-    h = back('lobby') + `<div class="col" style="justify-content:center"><div class="row">${btn('<b>스피드전</b>', () => show('rooms'))}<button disabled>🔒 아이템전<br><small>준비 중</small></button></div></div>`;
+    h = back('lobby') + `<div class="col" style="justify-content:center"><div class="row">
+      ${btn('<b>🏁 스피드전</b><br><small>최대 8명 실시간 대결</small>', () => show('rooms'))}
+      ${btn('<b>⏱️ 타임어택</b><br><small>맵별 1·2·3등 최단 기록 싸움</small>', () => { loadTa(pick).then(() => { if (scr === 'ta') render(); }); show('ta'); })}
+      <button disabled>🔒 아이템전<br><small>준비 중</small></button>
+    </div></div>`;
+  }
+
+  if (scr === 'ta') {
+    const rec = taRecords[pick] || [];
+    h = back('mode') + `<div class="col">
+      <div style="text-align:center">${preview(pick)}<b style="font-size:22px">${MAPS[pick].n}</b><br><small>${MAPS[pick].d}</small></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+        ${btn('🗺️ 맵 바꾸기', () => { const kl = Object.keys(MAPS); pick = kl[(kl.indexOf(pick) + 1) % kl.length]; try { localStorage.m = pick; } catch (e) {} loadTa(pick).then(() => { if (scr === 'ta') render(); }); render(); })}
+        ${btn('⏱️ 기록 도전 시작', () => start([me], pick, 'ta'), 'go')}
+      </div>
+      <div class="ta-board">
+        <div style="text-align:center;font-size:18px">🏆 TOP 3 최단 기록</div>
+        ${[0, 1, 2].map(i => {
+          const e = rec[i];
+          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉';
+          return e
+            ? `<div class="ta-row"><div style="text-align:center;font-size:20px">${medal}</div><div style="text-align:center;font-size:20px">${(V[e.k] || V.car).e}</div><div><b>${esc(e.n)}</b></div><div style="text-align:right">${fmtTime(e.t)}</div></div>`
+            : `<div class="ta-row" style="opacity:.55"><div style="text-align:center;font-size:20px">${medal}</div><div></div><div>기록 없음</div><div style="text-align:right">--:--.--</div></div>`;
+        }).join('')}
+      </div>
+    </div>`;
   }
 
   if (scr === 'rooms') {
@@ -348,13 +475,23 @@ function render() {
   }
 
   if (scr === 'wait') {
+    bindChat(host);
     const m = members(), mid = host === me ? pick : (MAPS[who(host).mp] ? who(host).mp : 'forest');
     h = back('rooms') + `<div class="col">
       Speed Random ${esc(who(host).n || '?')}의 방
       <div style="text-align:center">${preview(mid)}${MAPS[mid].n}<br><small>${MAPS[mid].d}</small></div>
-      ${host === me ? btn('🗺️ 맵 바꾸기', () => { const keysList = Object.keys(MAPS); pick = keysList[(keysList.indexOf(pick) + 1) % keysList.length]; try { localStorage.m = pick; } catch (e) {} send({ mp:pick }); render(); }) : ''}
-      ${host === me ? btn('시작하기', () => { const g = Date.now(); send({ go:g, st:'race', order:members(), mp:pick, fin:null }); start(members(), pick); }, 'go') : '<small>방장이 시작하길 기다리는 중</small>'}
-      <div class="grid">${[...Array(8)].map((_, i) => { const w = m[i] && who(m[i]); return `<div class="slot">${w ? `<div style="width:80px">${pic(V[w.k] ? w.k : 'car')}</div>${esc(w.n || '?')}` : '<small>빈 자리</small>'}</div>`; }).join('')}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+        ${host === me ? btn('🗺️ 맵 바꾸기', () => { const keysList = Object.keys(MAPS); pick = keysList[(keysList.indexOf(pick) + 1) % keysList.length]; try { localStorage.m = pick; } catch (e) {} send({ mp:pick }); render(); }) : ''}
+        ${host === me ? btn('시작하기', () => { const g = Date.now(); send({ go:g, st:'race', order:members(), mp:pick, fin:null }); start(members(), pick, 'race'); }, 'go') : '<small>방장이 시작하길 기다리는 중</small>'}
+      </div>
+      <div class="grid">${[...Array(8)].map((_, i) => { const w = m[i] && who(m[i]); return `<div class="slot">${w ? `<div style="width:72px">${pic(V[w.k] ? w.k : 'car')}</div>${esc(w.n || '?')}` : '<small>빈 자리</small>'}</div>`; }).join('')}</div>
+      <div class="chat-box">
+        <div class="chat-log" id="chatLog"></div>
+        <form class="chat-form" id="chatForm">
+          <input id="chatInp" maxlength="60" placeholder="대기방 댓글 입력…">
+          <button type="submit">전송</button>
+        </form>
+      </div>
     </div>`;
   }
 
@@ -365,6 +502,11 @@ function render() {
   if (bs) {
     bs.oninput = () => { opt.size = +bs.value; if (bv) bv.textContent = opt.size; };
     bs.onchange = () => { opt.size = +bs.value; save(); };
+  }
+  const cf = document.getElementById('chatForm');
+  if (cf) {
+    cf.onsubmit = e => { e.preventDefault(); sendChat(); };
+    updateChatDOM();
   }
 }
 app.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && scr !== 'race') acts[b.dataset.a](); });
@@ -388,7 +530,6 @@ function spline(pts, count = N) {
 }
 const makeMapData = pts => { const s = spline(pts, N); return { T: s.map(p => [p[0], p[1]]), E: s.map(p => p[2]) }; };
 
-// 트랙 3종
 const FOREST_DATA = makeMapData([
   [0, -4200, 0], [4200, -4200, 0], [7400, -4000, 0], [8800, -2200, 0],
   [8800, 1400, 0], [7400, 3400, 0], [4200, 3800, 0], [1800, 2600, 0],
@@ -481,17 +622,17 @@ const elevAt = i => Z[(i % N + N) % N] || 0;
 // ---- 레이스 시작 및 정산 화면 ----
 const keys = {}; let cv, c, last = 0, sent = 0;
 
-function start(order, mid) {
+function start(order, mid, mode = 'race') {
   setMap(mid); scr = 'race';
   const slot = Math.max(0, order.indexOf(me)), startIdx = N - 5 - (slot >> 2) * 3, [x, y] = side(startIdx, (slot % 4 - 1.5) * 90);
   race = {
-    x, y, z:elevAt(startIdx), h:dir(startIdx), vx:0, vy:0,
+    mode, x, y, z:elevAt(startIdx), h:dir(startIdx), vx:0, vy:0,
     g:0, b:0, boost:0, idx:startIdx, prog:startIdx - N, t:-3,
     fin:0, firstFinAt:0, ended:false, paid:false,
     drift:false, dr:0, st:0, hold:0, ch:dir(startIdx), order, ibw:0, ib:0,
-    roll:0, dCharge:0, sparks:[], sayCol:'#ffd23f'
+    roll:0, dCharge:0, sparks:[], sayCol:'#ffd23f', tow:false
   };
-  send({ fin:null, prog:race.prog });
+  if (mode === 'race') send({ fin:null, prog:race.prog });
   const z = opt.size;
   const ico = d => `<svg viewBox="0 0 40 40" width="60%" height="60%" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   const pad = (k, t, st, w = z, cls = '') => `<button class="pad${cls}" data-k="${k}" style="${st};width:${w}px;height:${z}px;font-size:${Math.max(13, Math.round(z * .23))}px">${t}</button>`;
@@ -520,15 +661,18 @@ function start(order, mid) {
   document.getElementById('res').onclick = () => pop.style.display = 'none';
   document.getElementById('out').onclick = () => { host = null; send({ r:null, st:null, go:null, p:null, fin:null }); show('lobby'); };
 
-  document.getElementById('retryBtn').onclick = () => {
+  const retryBtn = document.getElementById('retryBtn');
+  retryBtn.onclick = () => {
+    if (race.mode === 'ta') return start([me], map, 'ta');
     if (host === me) {
       const g = Date.now(), m = members();
       send({ go:g, st:'race', order:m, mp:map, fin:null });
-      start(m, map);
+      start(m, map, 'race');
     } else if (!host || host === 'local') {
-      start([me], map);
+      start([me], map, 'race');
     } else {
-      start(race.order || [me], map);
+      retryBtn.textContent = '방장 대기 중…';
+      retryBtn.disabled = true;
     }
   };
   document.getElementById('lobbyBtn').onclick = () => {
@@ -538,9 +682,29 @@ function start(order, mid) {
   };
 }
 
-function showResults() {
+async function showResults() {
   const r = race; if (!r || r.ended) return;
   r.ended = true;
+  const listEl = document.getElementById('resList');
+  const subEl = document.getElementById('resSub');
+  const retryBtn = document.getElementById('retryBtn');
+  if (r.mode === 'ta') {
+    const top3 = r.fin ? await recordTa(map, r.fin) : await loadTa(map);
+    if (subEl) subEl.textContent = `${MAPS[map].n} 타임어택 · 내 기록 ${r.fin ? fmtTime(r.fin) : '리타이어'}`;
+    if (listEl) {
+      listEl.innerHTML = [0, 1, 2].map(i => {
+        const e = top3[i];
+        const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉';
+        return e
+          ? `<div class="res-row${e.n === nick && Math.abs(e.t - r.fin) < 0.01 ? ' me' : ''}"><div class="res-rank">${medal}</div><div style="text-align:center;font-size:24px">${(V[e.k] || V.car).e}</div><div><b>${esc(e.n)}</b></div><div class="res-time">${fmtTime(e.t)}</div><div class="res-coin">TOP ${i + 1}</div></div>`
+          : `<div class="res-row" style="opacity:.55"><div class="res-rank">${medal}</div><div></div><div>기록 없음</div><div class="res-time">--:--.--</div><div class="res-coin"></div></div>`;
+      }).join('');
+    }
+    const ov = document.getElementById('results');
+    if (ov) ov.style.display = 'flex';
+    return;
+  }
+
   const entries = [{ id:me, n:nick, k:kart, fin:r.fin || 0, prog:r.prog, self:true }];
   for (const p of peers) {
     if (p.peer === me) continue;
@@ -563,8 +727,9 @@ function showResults() {
     save();
   }
 
-  const listEl = document.getElementById('resList');
-  const subEl = document.getElementById('resSub');
+  if (retryBtn && host && host !== me && host !== 'local') {
+    retryBtn.textContent = '방장 재시작 대기';
+  }
   if (subEl) subEl.textContent = `${MAPS[map].n} · 총 보유 코인 💰 ${coins | 0}`;
   if (listEl) {
     listEl.innerHTML = entries.map((e, i) => {
@@ -598,43 +763,44 @@ function instBoost() {
   if (r.ibw > 0) { r.ibw = 0; r.ib = .7; impulse(r, 240); r.say = '순간 부스터!'; r.sayCol = '#ffd23f'; r.sayt = .8; }
 }
 function boost() {
-  const r = race; if (!r || r.fin || r.ended) return;
+  const r = race, v = V[kart]; if (!r || r.fin || r.ended) return;
   if (r.t < 0) { r.sb = r.t > -.25; return; }
-  if (r.t < .25 && !r.sb) { r.sb = 1; r.ib = 1.1; impulse(r, 280); r.say = '출발 부스터!'; r.sayCol = '#ffd23f'; r.sayt = 1; return; }
-  if (r.b && r.boost <= 0) { r.b--; r.boost = 3.2 * mul('b'); impulse(r, 310); }
+  if (r.t < .25 && !r.sb) { r.sb = 1; r.ib = 1.1; impulse(r, 280); r.say = '🚀 출발 부스터!'; r.sayCol = '#ffd23f'; r.sayt = 1; return; }
+  if (r.b && r.boost <= 0) { r.b--; r.boost = 3.2 * mul('b') * (v.bMul || 1); impulse(r, 310); }
 }
 
 const keyOf = code => Object.keys(DK).find(k => ((opt.keys || {})[k] || DK[k]) === code);
 addEventListener('keydown', e => {
   if (waitKey) { e.preventDefault(); opt.keys = { ...opt.keys, [waitKey]: e.code }; waitKey = null; save(); render(); return; }
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
   const k = keyOf(e.code);
   if (k && race && !race.ended) { e.preventDefault(); keys[k] = 1; if (k === 'B' && !e.repeat) boost(); if (k === 'I' && !e.repeat) instBoost(); }
 });
 addEventListener('keyup', e => { const k = keyOf(e.code); if (k) keys[k] = 0; });
 
-function gauge(r, v, x) { if (r.fin || r.b >= v.slots) { if (r.b >= v.slots) r.g = 0; return; } r.g += x * mul('g'); if (r.g >= 1) { r.g = 0; r.b++; } }
+function gauge(r, v, x) { if (r.fin || r.b >= v.slots) { if (r.b >= v.slots) r.g = 0; return; } r.g += x * mul('g') * (v.gMul || 1); if (r.g >= 1) { r.g = 0; r.b++; } }
 function endDrift(r) {
   if (r.peak > .24 && !r.fin) r.ibw = .65;
   r.dr = 0; r.dCharge = 0; r.calm = .11;
 }
 
-// ---- 카트라이더 스타일 드리프트 물리엔진 (손맛 강화) ----
+// ---- 카트라이더 스타일 드리프트 물리엔진 ----
 function step(dt) {
   const r = race, v = V[kart];
   if (r.ended) return;
 
-  // 1등 완주 감지 및 10초 카운트다운 종료 체크
+  // 1등 완주 감지 및 5초 카운트다운 종료 체크
   if (!r.firstFinAt) {
-    const anyPeerFin = peers.some(p => p.peer !== me && P(p).r === host && P(p).fin > 0);
+    const anyPeerFin = r.mode === 'race' && peers.some(p => p.peer !== me && P(p).r === host && P(p).fin > 0);
     if (r.fin > 0 || anyPeerFin) r.firstFinAt = performance.now();
   }
   if (r.firstFinAt) {
-    const left = Math.max(0, 10 - (performance.now() - r.firstFinAt) / 1000);
+    const left = Math.max(0, (r.mode === 'ta' ? 0.5 : FINISH_WAIT) - (performance.now() - r.firstFinAt) / 1000);
     if (left <= 0) { showResults(); return; }
   }
 
   const was = r.t; r.t += dt; if (r.t < 0) return;
-  if (was < 0 && r.sb) { r.ib = 1.1; impulse(r, 280); r.say = '출발 부스터!'; r.sayCol = '#ffd23f'; r.sayt = 1; }
+  if (was < 0 && r.sb) { r.ib = 1.1; impulse(r, 280); r.say = '🚀 출발 부스터!'; r.sayCol = '#ffd23f'; r.sayt = 1; }
   const raw = keys.S || (keys.R ? 1 : 0) - (keys.L ? 1 : 0);
   r.st += (raw * opt.sens - r.st) * Math.min(1, dt * (raw ? 10 : 18));
   const tap = Math.abs(raw) > .2 ? Math.sign(raw) : 0, held = !!keys.D, press = held && !r.prev; r.prev = held;
@@ -642,13 +808,20 @@ function step(dt) {
   if (!held) r.lock = 0;
   r.calm = (r.calm || 0) - dt; r.ibw = (r.ibw || 0) - dt; r.ib = (r.ib || 0) - dt; r.sayt = (r.sayt || 0) - dt; r.tk = (r.tk || 0) - dt; r.boost -= dt;
 
-  const vm = v.max * mul('s') * (1 - Math.max(-.12, Math.min(.12, (elevAt(r.idx + 3) - elevAt(r.idx)) / 900)));
+  // 견인(Tow): 앞차 뒤를 따라가면 과하지 않은 적당한 속도 보너스(+5.5%)
+  const towBehind = r.mode === 'race' && peers.some(p => {
+    const q = P(p);
+    if (p.peer === me || q.r !== host || !q.p) return false;
+    const dx = q.p[0] - r.x, dy = q.p[1] - r.y, d = Math.hypot(dx, dy);
+    return d > 45 && d < 360 && (dx * Math.cos(r.h) + dy * Math.sin(r.h)) / d > .92;
+  });
+  r.tow = towBehind && sp > v.max * .55 && !r.fin;
+
+  const vm = v.max * mul('s') * (1 - Math.max(-.12, Math.min(.12, (elevAt(r.idx + 3) - elevAt(r.idx)) / 900))) * (r.tow ? 1.055 : 1);
   const top = r.fin ? 0 : r.boost > 0 ? vm * 1.55 : r.ib > 0 ? vm * 1.35 : vm;
   const fast = r.boost > 0 || r.ib > 0;
 
-  // 반대 방향 + 드리프트 재입력: 빠른 전환(연속 드리프트)
   if (r.dr && press && tap === -r.dr) { endDrift(r); r.lock = 0; }
-  // 드리프트 진입 스냅 (즉각적인 꺾임 버스트 + DRIFT 피드백)
   if (!r.dr && held && !r.lock && tap && sp > v.max * .28 && !r.fin) {
     r.dr = tap; r.vh = r.h; r.w = tap * v.turn * 1.55; r.h += tap * .24;
     r.peak = 0; r.age = 0; r.dCharge = 0; r.lock = 1; r.fresh = 1;
@@ -659,7 +832,6 @@ function step(dt) {
   let slip = 0;
   if (r.dr) {
     const d = r.dr, same = tap === d, counter = tap === -d; r.age += dt; if (held) r.lock = 1;
-    // 톡톡이: 드리프트 중 버튼을 다시 톡 누르면 전방 킥 + 미니 가속 + 추가 게이지
     if (press && r.age > .12 && r.tk <= 0) {
       r.h += d * .22;
       impulse(r, 95);
@@ -669,7 +841,6 @@ function step(dt) {
       r.tk = .12;
       r.say = '톡!'; r.sayCol = '#ff66ff'; r.sayt = .45;
     }
-    // 역핸들(카운터)은 즉각 자세 복구, 끌기(드리프트 떼고 방향 유지)는 매끄럽게 유지
     const yaw = d * v.turn * (counter ? -1.75 : same ? (held ? 1.52 : .72) : (held ? .82 : 0));
     r.w += (yaw - r.w) * Math.min(1, dt * 13); r.h += r.w * dt;
     const k = (.85 + v.grip * .18) * (counter ? 3.2 : held ? 1.38 : 2.15);
@@ -679,18 +850,15 @@ function step(dt) {
 
     const isPull = !held && same;
     r.dCharge = (r.dCharge || 0) + dt * Math.max(.2, slip) * (isPull ? 1.25 : 1.0);
-    // 끌기: 감속 최소화 + 빠른 추진력 + 고속 니트로 게이지 충전
     sp += (top - sp) * (fast ? 5.5 : isPull ? 1.65 : .88) * dt;
     sp *= 1 - v.drag * Math.max(0, slip) * (isPull ? .22 : counter ? .35 : .82) * (fast ? .22 : 1) * dt;
     r.vx = Math.cos(r.vh) * sp; r.vy = Math.sin(r.vh) * sp;
     gauge(r, v, dt * Math.max(0, slip) * (sp / v.max) * (isPull ? .95 : .68));
 
-    // 더 굵고 진한 타이어 스키드마크
     const fx = Math.cos(r.h), fy = Math.sin(r.h), bx = r.x - fx * v.r * .72, by = r.y - fy * v.r * .72, o = v.r * .62;
     (r.marks = r.marks || []).push([bx + fy * o, by - fx * o, bx - fy * o, by + fx * o, r.fresh, r.z]);
     r.fresh = 0; r.marks.splice(0, r.marks.length - 220);
 
-    // 단계별 드리프트 스파크 생성 (하늘색 -> 주황색 -> 보라/마젠타)
     const sparkCol = r.dCharge > 1.15 ? '#e040fb' : r.dCharge > .5 ? '#ff9a2e' : '#4fe0ff';
     for (const sideS of [-1, 1]) {
       const tx = bx + fy * o * sideS, ty = by - fx * o * sideS;
@@ -716,7 +884,6 @@ function step(dt) {
     r.vx = fw * f[0] + lx * keep; r.vy = fw * f[1] + ly * keep;
   }
 
-  // 스파크 파티클 업데이트
   for (let i = r.sparks.length - 1; i >= 0; i--) {
     const sk = r.sparks[i];
     sk.life -= dt;
@@ -724,26 +891,25 @@ function step(dt) {
     sk.x += sk.vx * dt; sk.y += sk.vy * dt; sk.z += sk.vz * dt; sk.vz -= 260 * dt;
   }
 
-  // 드리프트 코너 진입 시 미세한 카메라 롤/기울기 보간
   const targetRoll = r.dr ? r.dr * Math.min(1, .6 + Math.abs(slip) * .45) * .048 : 0;
   r.roll = (r.roll || 0) + (targetRoll - (r.roll || 0)) * Math.min(1, dt * 8.5);
 
   r.drift = !!r.dr; r.pull = r.drift && !held && tap === r.dr;
-  // 빠른 카메라 추적 (dt * 14)
   r.ch += (r.h - slip * r.dr * .85 - r.ch) * Math.min(1, dt * 14);
   r.x += r.vx * dt; r.y += r.vy * dt;
 
-  const behind = peers.some(p => { const q = P(p); if (p.peer === me || q.r !== host || !q.p) return false; const dx = q.p[0] - r.x, dy = q.p[1] - r.y, d = Math.hypot(dx, dy); return d > 40 && d < 320 && (dx * Math.cos(r.h) + dy * Math.sin(r.h)) / d > .94; });
-  r.draft = behind && sp > v.max * .7 ? (r.draft || 0) + dt : 0;
-  if (r.draft > 1.5) { r.draft = 0; r.ib = 1.2; impulse(r, 240); r.say = '드래프트!'; r.sayCol = '#4fe0ff'; r.sayt = 1; }
+  r.draft = r.tow ? (r.draft || 0) + dt : 0;
+  if (r.draft > 1.5) { r.draft = 0; r.ib = 1.0; impulse(r, 180); r.say = '드래프트!'; r.sayCol = '#4fe0ff'; r.sayt = .9; }
 
   const pi = document.querySelector('[data-k="I"]');
   if (pi) pi.classList.toggle('lit', r.ibw > 0);
 
-  for (const p of peers) {
-    const q = P(p); if (p.peer === me || q.r !== host || !q.p) continue;
-    const dx = r.x - q.p[0], dy = r.y - q.p[1], d = Math.hypot(dx, dy), o = V[q.k] || V.car, m = v.r + o.r;
-    if (d < m && d > 0) { const push = (m - d) * o.mass / (o.mass + v.mass); r.x += dx / d * push; r.y += dy / d * push; r.vx += dx / d * push * 8; r.vy += dy / d * push * 8; }
+  if (r.mode === 'race') {
+    for (const p of peers) {
+      const q = P(p); if (p.peer === me || q.r !== host || !q.p) continue;
+      const dx = r.x - q.p[0], dy = r.y - q.p[1], d = Math.hypot(dx, dy), o = V[q.k] || V.car, m = v.r + o.r;
+      if (d < m && d > 0) { const push = (m - d) * o.mass / (o.mass + v.mass); r.x += dx / d * push; r.y += dy / d * push; r.vx += dx / d * push * 8; r.vy += dy / d * push * 8; }
+    }
   }
 
   for (const ob of obsList()) {
@@ -795,7 +961,7 @@ function step(dt) {
   if (!r.fin && r.prog >= N * LAPS) {
     r.fin = r.t;
     if (!r.firstFinAt) r.firstFinAt = performance.now();
-    send({ fin: r.fin, prog: r.prog });
+    if (r.mode === 'race') send({ fin: r.fin, prog: r.prog });
   }
 }
 
@@ -882,12 +1048,11 @@ function pic(id) {
 }
 const hero = col => `<svg width="160" height="190" viewBox="0 0 160 190"><defs><radialGradient id="s" cx=".35" cy=".3"><stop stop-color="#fff1df"/><stop offset="1" stop-color="#f2b383"/></radialGradient><linearGradient id="u" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".3" stop-color="${col}"/><stop offset="1" stop-color="#34122b"/></linearGradient></defs><g stroke="#14263f" stroke-width="4" stroke-linejoin="round"><ellipse cx="80" cy="182" rx="55" ry="6" fill="#0003" stroke="none"/><path d="M52 112Q20 130 28 152M108 112q34-4 30-36" fill="none" stroke="url(#u)" stroke-width="14" stroke-linecap="round"/><path d="M50 112h60l8 62H88l-8-25-8 25H42z" fill="url(#u)"/><circle cx="80" cy="68" r="54" fill="url(#s)"/><path d="M24 62C24-6 136-6 136 62Q80 34 24 62Z" fill="url(#u)"/></g><g fill="#14263f"><ellipse cx="60" cy="76" rx="8" ry="11"/><ellipse cx="100" cy="76" rx="8" ry="11"/></g><g fill="#fff"><circle cx="63" cy="72" r="3.5"/><circle cx="103" cy="72" r="3.5"/></g><g fill="#ff8f8f99"><circle cx="43" cy="92" r="8"/><circle cx="117" cy="92" r="8"/></g><path d="M66 95q14 16 28 0z" fill="#c2334d" stroke="#14263f" stroke-width="3"/></svg>`;
 
-// ---- 렌더링 (고정 FOV로 순간 부스터 줌인 제거 + 캔버스 리사이즈 최적화) ----
+// ---- 렌더링 (고정 FOV로 순간 부스터 줌인 제거) ----
 function draw() {
   const r = race, v = V[kart], w = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== w || cv.height !== H) { cv.width = w; cv.height = H; }
   const sp = Math.hypot(r.vx, r.vy);
-  // 순간 부스터 시 화면 줌(FOV 펌핑) 없음: 일정하고 안정적인 시야각 유지
   const F = Math.max(w, H) * .60;
   const hz = Math.max(H * .18, Math.min(H * .52, H * .34 + (elevAt(r.idx + 10) - (r.z || 0)) * .22));
   const ch = Math.cos(r.ch), sh = Math.sin(r.ch);
@@ -897,7 +1062,6 @@ function draw() {
   const M = MAPS[map], snow = map === 'snow', canyon = map === 'canyon';
 
   c.fillStyle = grad(c, 0, hz, ...M.sky); c.fillRect(0, 0, w, hz);
-  // 드리프트 시 카메라 미세 기울기(롤) 적용 (HUD는 회전하지 않음)
   c.save();
   if (Math.abs(r.roll || 0) > .0008) {
     c.translate(w / 2, H / 2);
@@ -946,7 +1110,6 @@ function draw() {
     if (i === 0) for (let k = 0; k < 12; k++) q(-W + k * (W * 2) / 12, -W + (k + 1) * (W * 2) / 12, k % 2 ? '#111' : '#fff');
   });
 
-  // 더 굵고 진한 타이어 스키드마크 렌더링
   (r.marks || []).forEach((m, i, A) => {
     const q = A[i - 1]; if (!q || m[4]) return;
     const z0 = q[5] || 0, z1 = m[5] || 0;
@@ -956,7 +1119,6 @@ function draw() {
     ], '#0b0f18ee');
   });
 
-  // 뒷바퀴 드리프트 스파크 렌더링 (하늘색 -> 주황색 -> 보라/마젠타)
   (r.sparks || []).forEach(sk => {
     const a = cam(sk.x, sk.y, sk.z);
     if (a[1] < 30 || a[1] > 2800) return;
@@ -967,7 +1129,9 @@ function draw() {
     c.restore();
   });
 
-  const list = peers.filter(p => p.peer !== me && P(p).r === host && P(p).p).map(p => { const q = P(p); return { x:q.p[0], y:q.p[1], z:q.p[4] || 0, h:q.p[2], d:q.p[3], k:q.k, n:q.n }; });
+  const list = r.mode === 'race'
+    ? peers.filter(p => p.peer !== me && P(p).r === host && P(p).p).map(p => { const q = P(p); return { x:q.p[0], y:q.p[1], z:q.p[4] || 0, h:q.p[2], d:q.p[3], k:q.k, n:q.n }; })
+    : [];
   list.push({ x:r.x, y:r.y, z:r.z || 0, h:r.h, d:r.dr || (r.nd ? Math.sign(r.st) : 0), k:kart, n:nick, self:1 });
   const things = list.map(o => ({ o, a:cam(o.x, o.y, o.z) }));
 
@@ -998,7 +1162,6 @@ function draw() {
     c.rotate(o.k === 'bike' ? o.d * .42 : o.k === 'run' ? Math.sin(r.t * 11) * .1 : o.d * .06);
     sprite(c, o.k, r.t, o.self && (r.boost > 0 || r.ib > 0));
     c.restore();
-    // 드리프트 중 더 짙고 풍성한 타이어 연기 퍼프
     if (o.d) {
       const smokeCol = o.k === 'run' ? '#ffe28aaa' : (o.self && r.dCharge > 1.15 ? '#f5b8ffaa' : '#ffffff88');
       for (let i = 0; i < 14; i++) {
@@ -1018,7 +1181,7 @@ function draw() {
     const y = (i * 61 + r.t * (canyon ? 55 : 30 + i % 5 * 14)) % H;
     dot(x, y, 2 + i % 3, M.flake + 'cc', snow ? 2 + i % 3 : 1.5 + i % 2);
   }
-  c.restore(); // 카메라 롤(기울기) 종료 - 이후 HUD/속도선은 고정
+  c.restore();
 
   if (sp > v.max * .72 || r.boost > 0 || r.ib > 0) {
     const isBoost = r.boost > 0 || r.ib > 0;
@@ -1040,8 +1203,8 @@ function draw() {
   const tm = r.fin || Math.max(0, r.t);
   panel(8, 8, 135, 36); txt(fmtTime(tm), 18, 35, 25);
   txt(`${Math.min(LAPS, Math.max(1, (r.prog / N | 0) + 1))}/${LAPS} 바퀴`, w - 12, 32, 24, 'right');
-  const rank = 1 + peers.filter(p => p.peer !== me && P(p).r === host && (P(p).fin && r.fin ? P(p).fin < r.fin : P(p).prog > r.prog)).length;
-  txt(rank + '위', w - 12, 68, 34, 'right', '#ffd23f');
+  const rank = r.mode === 'ta' ? 1 : 1 + peers.filter(p => p.peer !== me && P(p).r === host && (P(p).fin && r.fin ? P(p).fin < r.fin : P(p).prog > r.prog)).length;
+  txt(r.mode === 'ta' ? '타임어택' : rank + '위', w - 12, 68, 30, 'right', '#ffd23f');
 
   let maxR = 8000; for (const [px, py] of T) maxR = Math.max(maxR, Math.abs(px), Math.abs(py));
   const ms = maxR / 40;
@@ -1061,22 +1224,23 @@ function draw() {
   for (let i = 0; i < v.slots; i++) { const x = w / 2 + (i - (v.slots - 1) / 2) * 38; dot(x, H - 158, 16, i < r.b ? '#ff5a36' : '#14263f88'); if (i < r.b) txt('N', x, H - 151, 19, 'center', '#ffd23f'); }
   c.restore();
 
+  if (r.tow) txt('🔗 견인 중', w / 2, H * .16, 22, 'center', '#4fe0ff');
   if (r.pull) txt('끌기!', w / 2, H * .42, 34, 'center', '#4fe0ff');
   if (r.ibw > 0) txt('지금 순간!', w / 2, H * .5, 30, 'center', '#ffd23f');
   if (r.sayt > 0) txt(r.say, w / 2, H * .34, 34, 'center', r.sayCol || '#ffd23f');
   if (r.t < 0) txt(Math.ceil(-r.t), w / 2, H * .3, 96, 'center', '#ffd23f');
-  if (r.firstFinAt && !r.ended) {
-    const left = Math.max(0, Math.ceil(10 - (performance.now() - r.firstFinAt) / 1000));
+  if (r.mode === 'race' && r.firstFinAt && !r.ended) {
+    const left = Math.max(0, Math.ceil(FINISH_WAIT - (performance.now() - r.firstFinAt) / 1000));
     txt(`1등 완주! ${left}초 뒤 종료`, w / 2, 46, 30, 'center', '#ffd23f');
   }
-  if (r.fin && !r.ended) txt(`완주! ${rank}위`, w / 2, H * .26, 32, 'center', '#ffd23f');
+  if (r.fin && !r.ended) txt(r.mode === 'ta' ? '완주!' : `완주! ${rank}위`, w / 2, H * .26, 32, 'center', '#ffd23f');
 }
 
 function loop(n) {
   const dt = Math.min(.05, (n - last) / 1000); last = n;
   if (race) {
     step(dt); draw();
-    if (!race.ended && n - sent > 70) {
+    if (race.mode === 'race' && !race.ended && n - sent > 70) {
       sent = n;
       send({ p:[race.x | 0, race.y | 0, +race.h.toFixed(2), race.dr || 0, race.z | 0], prog:race.prog, fin:race.fin || null });
     }
@@ -1105,9 +1269,9 @@ const solo = () => { msg = '지금은 혼자 달리기만 가능해요 (config.j
       const h = peers.find(p => p.peer === host);
       if (!h || P(h).r !== host) { host = null; send({ r:null, p:null, fin:null }); return show('rooms'); }
       const g = P(h).go;
-      if (g && g !== goSeen) { goSeen = g; return start(P(h).order || [], P(h).mp); }
+      if (g && g !== goSeen) { goSeen = g; return start(P(h).order || [], P(h).mp, 'race'); }
     }
-    if (scr !== 'race' && scr !== 'set' && scr !== 'edit' && !(document.activeElement && document.activeElement.id === 'nick')) render();
+    if (scr !== 'race' && scr !== 'set' && scr !== 'edit' && !(document.activeElement && (document.activeElement.id === 'nick' || document.activeElement.id === 'chatInp'))) render();
   }, solo);
 })();
 </script>
