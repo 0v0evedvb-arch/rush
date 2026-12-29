@@ -181,19 +181,88 @@ small{font-size:14px}
   });
   const room = uid => {
     const ref = rt.ref('peers').push(), mine = { uid };
-    const put = () => ref.onDisconnect().remove().then(() => ref.set(mine));
-    rt.ref('.info/connected').on('value', s => { if (s.val()) put(); });
+    const HB_MS = 10000;    // 10초마다 생존 신호 전송
+    const TTL_MS = 45000;   // 45초 동안 신호 없으면 현재 접속자에서 제외
+    const CLEAN_MS = 90000; // 90초 지난 유령 데이터는 DB에서 자동 삭제
+
+    let connected = false, offset = 0, hasOffset = false, lastHb = 0;
+    let latestSnap = null, peersCb = null, checkTimer = null;
+    const serverNow = () => Date.now() + offset;
+
+    const put = () => {
+      if (!connected) return Promise.resolve();
+      lastHb = Date.now();
+      return ref.onDisconnect().remove()
+        .then(() => ref.set({ ...mine, hb: firebase.database.ServerValue.TIMESTAMP }))
+        .catch(() => {});
+    };
+
+    const emitPeers = () => {
+      if (!latestSnap || !peersCb) return;
+      const peers = [];
+      const now = serverNow();
+      latestSnap.forEach(c => {
+        const v = c.val();
+        if (!v || typeof v !== 'object') return;
+        const isSelf = c.key === ref.key;
+        const hasHb = typeof v.hb === 'number';
+        // 나 자신이거나, 최근 45초 안에 생존 신호(hb)가 있는 접속자만 포함
+        if (isSelf || (hasHb && (!hasOffset || (now - v.hb) <= TTL_MS))) {
+          peers.push({ peer: c.key, sameTab: isSelf, presence: v });
+        } else if (hasOffset && (!hasHb || (now - v.hb) > CLEAN_MS)) {
+          // hb 없는 구버전 찌꺼기 또는 90초 이상 끊긴 유령 노드 자동 삭제
+          rt.ref('peers/' + c.key).remove().catch(() => {});
+        }
+      });
+      peersCb({ peers });
+    };
+
+    rt.ref('.info/serverTimeOffset').on('value', s => {
+      offset = s.val() || 0;
+      hasOffset = true;
+      emitPeers();
+    });
+
+    rt.ref('.info/connected').on('value', s => {
+      connected = !!s.val();
+      if (connected) put();
+    });
+
+    // 10초마다 생존 신호 갱신 (onDisconnect도 계속 유지)
+    setInterval(() => {
+      if (connected) put();
+    }, HB_MS);
+
+    // 탭 닫기·새로고침·로그아웃 시 즉시 삭제
+    addEventListener('pagehide', () => {
+      ref.remove().catch(() => {});
+    });
+    // 모바일 백그라운드 캐시에서 복귀 시 즉시 재등록
+    addEventListener('pageshow', e => {
+      if (e.persisted && connected) put();
+    });
+    addEventListener('visibilitychange', () => {
+      if (!document.hidden && connected) put();
+    });
+
     return {
       presence(o) {
-        for (const [k, v] of Object.entries(o)) if (v == null) delete mine[k]; else mine[k] = v;
-        return ref.update(o);
+        for (const [k, v] of Object.entries(o)) {
+          if (v == null) delete mine[k];
+          else mine[k] = v;
+        }
+        // 연결이 끊긴 상태에선 쓰지 않아 유령 노드 생성 방지
+        if (!connected) return Promise.resolve();
+        if (Date.now() - lastHb > HB_MS) return put();
+        return ref.update({ ...o, hb: firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
       },
       onPeers(cb, err) {
+        peersCb = cb;
         rt.ref('peers').on('value', s => {
-          const peers = [];
-          s.forEach(c => { peers.push({ peer: c.key, sameTab: c.key === ref.key, presence: c.val() }); });
-          cb({ peers });
+          latestSnap = s;
+          emitPeers();
         }, err);
+        if (!checkTimer) checkTimer = setInterval(emitPeers, 10000);
       }
     };
   };
