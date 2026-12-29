@@ -201,14 +201,14 @@ small{font-size:14px}
 </script>
 
 <script>
-// ---- 기본 설정 및 차량 스펙 (밸런스 반영) ----
+// ---- 기본 설정 및 차량 스펙 (전체 게이지 충전 속도 너프 반영) ----
 const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
 const V = {
-  run:  { n:'뚜벅라이더', e:'🏃', max:920, turn:3.3, grip:4.6, drag:.32, mass:.6, r:14, slots:2, gMul:1.25, bMul:1.25, col:'#ffb020', d:'작은 몸, 날카로운 코너링(감도+0.3), 빠른 게이지 충전 & 긴 부스터 지속' },
-  car:  { n:'스포츠카',   e:'🏎️', max:980, turn:2.4, grip:2.2, drag:.16, mass:1.6, r:28, slots:2, gMul:1.0,  bMul:1.0,  col:'#ff5a36', d:'넓은 차체, 균형 잡힌 감속과 탄력. 안정적이고 몸싸움에 강함' },
-  bike: { n:'오토바이',   e:'🏍️', max:955, turn:2.7, grip:1.0, drag:.08, mass:1.0, r:19, slots:3, gMul:1.0,  bMul:0.78, col:'#7b5cff', d:'긴 드리프트, 부스터 최대 3개 (부스터 지속시간 짧음)' }
+  run:  { n:'뚜벅라이더', e:'🏃', max:920, turn:3.3, grip:4.6, drag:.32, mass:.6, r:14, slots:2, gMul:1.0,  bMul:1.25, col:'#ffb020', d:'작은 몸, 날카로운 코너링(감도+0.3), 상대적으로 빠른 게이지 충전 & 긴 부스터 지속' },
+  car:  { n:'스포츠카',   e:'🏎️', max:980, turn:2.4, grip:2.2, drag:.16, mass:1.6, r:28, slots:2, gMul:0.78, bMul:1.0,  col:'#ff5a36', d:'넓은 차체, 균형 잡힌 감속과 탄력. 안정적이고 몸싸움에 강함' },
+  bike: { n:'오토바이',   e:'🏍️', max:955, turn:2.7, grip:1.0, drag:.08, mass:1.0, r:19, slots:3, gMul:0.78, bMul:0.78, col:'#7b5cff', d:'긴 드리프트, 부스터 최대 3개 (부스터 지속시간 짧음)' }
 };
 
 // 순위별 코인 보상 & 1등 완주 후 종료 시간(5초)
@@ -236,33 +236,49 @@ const push = () => {
 };
 const save = () => { dirty = true; local(); push(); };
 
-// ---- 타임어택 기록 저장 (맵별 1·2·3등) ----
+// ---- 타임어택 기록 저장 (모든 로그인 사용자 기록 중 맵별 1·2·3등) ----
 let taRecords = {};
 try { taRecords = JSON.parse(localStorage.ta || '{}'); } catch (e) {}
 const saveTaLocal = () => { try { localStorage.ta = JSON.stringify(taRecords); } catch (e) {} };
+
 async function loadTa(mid) {
   try {
     if (window.fbRT) {
       const snap = await window.fbRT.ref('records/' + mid).get();
-      if (snap.exists() && Array.isArray(snap.val())) {
-        taRecords[mid] = snap.val();
+      if (snap.exists()) {
+        const raw = snap.val();
+        const arr = Array.isArray(raw) ? raw : Object.values(raw || {});
+        const valid = arr.filter(x => x && typeof x.t === 'number').sort((a, b) => a.t - b.t);
+        taRecords[mid] = valid.slice(0, 3);
         saveTaLocal();
+        return taRecords[mid];
       }
     }
   } catch (e) {}
   return taRecords[mid] || [];
 }
+
 async function recordTa(mid, t) {
-  const list = [...(await loadTa(mid))];
-  list.push({ n:nick, k:kart, t:+t.toFixed(3), at:Date.now() });
-  list.sort((a, b) => a.t - b.t);
-  const top3 = list.slice(0, 3);
-  taRecords[mid] = top3;
-  saveTaLocal();
+  const newRec = { n: nick, k: kart, t: +t.toFixed(3), at: Date.now() };
   try {
-    if (window.fbRT) await window.fbRT.ref('records/' + mid).set(top3);
+    if (window.fbRT && window.claude) {
+      const u = await claude.use('user');
+      const uid = u && await u.id();
+      if (uid) {
+        const myRef = window.fbRT.ref(`records/${mid}/${uid}`);
+        const prevSnap = await myRef.get();
+        const prev = prevSnap.exists() ? prevSnap.val() : null;
+        if (!prev || typeof prev.t !== 'number' || newRec.t < prev.t) {
+          await myRef.set(newRec);
+        }
+        return await loadTa(mid);
+      }
+    }
   } catch (e) {}
-  return top3;
+  const list = [...(taRecords[mid] || []), newRec].sort((a, b) => a.t - b.t).slice(0, 3);
+  taRecords[mid] = list;
+  saveTaLocal();
+  return list;
 }
 
 // ---- 대기방 댓글(채팅) ----
@@ -313,7 +329,6 @@ function sendChat() {
     const d = db.doc('data/users/' + id + '/profile'), snap = await d.get();
     doc = d;
     if (snap.exists && dirty) {
-      // 로컬 변경사항(dirty)을 덮어쓰지 않고 더 큰 값 기준으로 병합
       const x = snap.data();
       coins = Math.max(coins | 0, x.coins | 0);
       for (const k of ['s','g','b']) up[k] = Math.max(up[k] | 0, (x.up && x.up[k]) | 0);
@@ -436,7 +451,7 @@ function render() {
   if (scr === 'mode') {
     h = back('lobby') + `<div class="col" style="justify-content:center"><div class="row">
       ${btn('<b>🏁 스피드전</b><br><small>최대 8명 실시간 대결</small>', () => show('rooms'))}
-      ${btn('<b>⏱️ 타임어택</b><br><small>맵별 1·2·3등 최단 기록 싸움</small>', () => { loadTa(pick).then(() => { if (scr === 'ta') render(); }); show('ta'); })}
+      ${btn('<b>⏱️ 타임어택</b><br><small>전체 유저 맵별 1·2·3등 최단 기록</small>', () => { loadTa(pick).then(() => { if (scr === 'ta') render(); }); show('ta'); })}
       <button disabled>🔒 아이템전<br><small>준비 중</small></button>
     </div></div>`;
   }
@@ -620,9 +635,19 @@ const obsList = () => (MAPS[map].obs || []).flatMap(o => {
 const elevAt = i => Z[(i % N + N) % N] || 0;
 
 // ---- 레이스 시작 및 정산 화면 ----
-const keys = {}; let cv, c, last = 0, sent = 0;
+const keys = {}; let cv, c, last = 0, sent = 0, autoWaitTimer = null;
+
+function goToWait() {
+  if (autoWaitTimer) { clearTimeout(autoWaitTimer); autoWaitTimer = null; }
+  if (host) {
+    send({ st: 'wait', go: null, fin: null, p: null, prog: 0 });
+    return show('wait');
+  }
+  show('lobby');
+}
 
 function start(order, mid, mode = 'race') {
+  if (autoWaitTimer) { clearTimeout(autoWaitTimer); autoWaitTimer = null; }
   setMap(mid); scr = 'race';
   const slot = Math.max(0, order.indexOf(me)), startIdx = N - 5 - (slot >> 2) * 3, [x, y] = side(startIdx, (slot % 4 - 1.5) * 90);
   race = {
@@ -662,20 +687,13 @@ function start(order, mid, mode = 'race') {
   document.getElementById('out').onclick = () => { host = null; send({ r:null, st:null, go:null, p:null, fin:null }); show('lobby'); };
 
   const retryBtn = document.getElementById('retryBtn');
+  if (race.mode === 'race') retryBtn.textContent = '대기방으로';
   retryBtn.onclick = () => {
     if (race.mode === 'ta') return start([me], map, 'ta');
-    if (host === me) {
-      const g = Date.now(), m = members();
-      send({ go:g, st:'race', order:m, mp:map, fin:null });
-      start(m, map, 'race');
-    } else if (!host || host === 'local') {
-      start([me], map, 'race');
-    } else {
-      retryBtn.textContent = '방장 대기 중…';
-      retryBtn.disabled = true;
-    }
+    goToWait();
   };
   document.getElementById('lobbyBtn').onclick = () => {
+    if (autoWaitTimer) { clearTimeout(autoWaitTimer); autoWaitTimer = null; }
     host = null;
     send({ r:null, st:null, go:null, p:null, fin:null });
     show('lobby');
@@ -687,7 +705,6 @@ async function showResults() {
   r.ended = true;
   const listEl = document.getElementById('resList');
   const subEl = document.getElementById('resSub');
-  const retryBtn = document.getElementById('retryBtn');
   if (r.mode === 'ta') {
     const top3 = r.fin ? await recordTa(map, r.fin) : await loadTa(map);
     if (subEl) subEl.textContent = `${MAPS[map].n} 타임어택 · 내 기록 ${r.fin ? fmtTime(r.fin) : '리타이어'}`;
@@ -727,10 +744,7 @@ async function showResults() {
     save();
   }
 
-  if (retryBtn && host && host !== me && host !== 'local') {
-    retryBtn.textContent = '방장 재시작 대기';
-  }
-  if (subEl) subEl.textContent = `${MAPS[map].n} · 총 보유 코인 💰 ${coins | 0}`;
+  if (subEl) subEl.textContent = `${MAPS[map].n} · 총 보유 코인 💰 ${coins | 0} · 4초 뒤 대기방으로 이동합니다`;
   if (listEl) {
     listEl.innerHTML = entries.map((e, i) => {
       const rank = i + 1;
@@ -748,6 +762,13 @@ async function showResults() {
   }
   const ov = document.getElementById('results');
   if (ov) ov.style.display = 'flex';
+
+  // 경기 종료 4초 뒤 자동으로 대기방 이동
+  if (host) {
+    autoWaitTimer = setTimeout(() => {
+      if (scr === 'race' && race && race.ended) goToWait();
+    }, 4000);
+  }
 }
 
 function slide(e, b) {
@@ -808,7 +829,7 @@ function step(dt) {
   if (!held) r.lock = 0;
   r.calm = (r.calm || 0) - dt; r.ibw = (r.ibw || 0) - dt; r.ib = (r.ib || 0) - dt; r.sayt = (r.sayt || 0) - dt; r.tk = (r.tk || 0) - dt; r.boost -= dt;
 
-  // 견인(Tow): 앞차 뒤를 따라가면 과하지 않은 적당한 속도 보너스(+5.5%)
+  // 견인(Tow): 앞차 뒤를 따라가면 적당한 속도 보너스(+5.5%)
   const towBehind = r.mode === 'race' && peers.some(p => {
     const q = P(p);
     if (p.peer === me || q.r !== host || !q.p) return false;
@@ -836,7 +857,7 @@ function step(dt) {
       r.h += d * .22;
       impulse(r, 95);
       sp = Math.min(top, Math.hypot(r.vx, r.vy));
-      gauge(r, v, .10);
+      gauge(r, v, .075);
       r.dCharge = Math.min(2.2, (r.dCharge || 0) + .22);
       r.tk = .12;
       r.say = '톡!'; r.sayCol = '#ff66ff'; r.sayt = .45;
@@ -853,7 +874,8 @@ function step(dt) {
     sp += (top - sp) * (fast ? 5.5 : isPull ? 1.65 : .88) * dt;
     sp *= 1 - v.drag * Math.max(0, slip) * (isPull ? .22 : counter ? .35 : .82) * (fast ? .22 : 1) * dt;
     r.vx = Math.cos(r.vh) * sp; r.vy = Math.sin(r.vh) * sp;
-    gauge(r, v, dt * Math.max(0, slip) * (sp / v.max) * (isPull ? .95 : .68));
+    // 전체 게이지 충전 속도 너프 적용
+    gauge(r, v, dt * Math.max(0, slip) * (sp / v.max) * (isPull ? .72 : .50));
 
     const fx = Math.cos(r.h), fy = Math.sin(r.h), bx = r.x - fx * v.r * .72, by = r.y - fy * v.r * .72, o = v.r * .62;
     (r.marks = r.marks || []).push([bx + fy * o, by - fx * o, bx - fy * o, by + fx * o, r.fresh, r.z]);
